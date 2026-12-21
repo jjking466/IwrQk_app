@@ -125,7 +125,11 @@ class ApiProvider {
         return null;
       }
 
-      final list = findList(data, 0);
+      // /rules now returns a plain-text string: show it as one rule body.
+      if (data is String && data.trim().isNotEmpty) {
+        rules.add(RuleModel.fromJson({"title": "规则", "body": data}));
+      }
+      final list = rules.isEmpty ? findList(data, 0) : null;
       if (list != null) {
         for (var rule in list) {
           if (rule is Map) {
