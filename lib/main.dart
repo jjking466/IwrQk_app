@@ -18,6 +18,7 @@ import 'app/utils/path_util.dart';
 import 'app/utils/proxy_util.dart';
 import 'i18n/strings.g.dart';
 import 'app/data/providers/storage_provider.dart';
+import 'app/data/providers/network/network_provider.dart';
 import 'app/data/services/config_service.dart';
 import 'app/routes/pages.dart';
 import 'app/utils/log_util.dart';
@@ -76,6 +77,15 @@ Future<void> main() async {
       await windowManager.focus();
     });
   }
+
+  // Proactively probe the API after first frame: if Cloudflare is
+  // challenging, the interceptor pops the verification WebView at
+  // startup instead of waiting for a page request to fail silently.
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    try {
+      await NetworkProvider().get('/rules');
+    } catch (_) {}
+  });
 
   runApp(TranslationProvider(
     child: const MainApp(),

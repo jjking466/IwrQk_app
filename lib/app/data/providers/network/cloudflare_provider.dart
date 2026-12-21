@@ -74,8 +74,14 @@ class CloudflareProvider {
           text.contains('Enable JavaScript and cookies to continue')) {
         return true;
       }
-      // HTML where JSON was expected on an error status.
-      if ((status == 403 || status == 503) && text.trimLeft().startsWith('<')) {
+      // Any HTML where JSON/plain-text was expected is a challenge
+      // or block page, whatever the status (403/503/...). The API
+      // never legitimately returns HTML.
+      final t = text.trimLeft().toLowerCase();
+      if (t.startsWith('<!doctype html') || t.startsWith('<html')) {
+        return true;
+      }
+      if ((status == 403 || status == 503) && t.startsWith('<')) {
         return true;
       }
     }

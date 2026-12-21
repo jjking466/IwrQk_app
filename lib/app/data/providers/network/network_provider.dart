@@ -275,4 +275,47 @@ class CloudflareInterceptor extends Interceptor {
       handler.next(response);
     }
   }
+
+  @override
+  Future<void> onError(
+      DioException err, ErrorInterceptorHandler handler) async {
+    // 503 (and any status >= 500) bypasses onResponse because of
+    // validateStatus; without this the challenge never popped.
+    final response = err.response;
+    if (response == null || !CloudflareProvider.isChallenge(response)) {
+      handler.next(err);
+      return;
+    }
+    final options = err.requestOptions;
+    if (options.extra['cfRetried'] == true) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.resolve(response);
+      return;
+    }
+    CloudflareProvider.clear();
+    final solved = await CloudflareProvider.solve();
+    if (!solved) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.resolve(response);
+      return;
+    }
+    try {
+      options.extra['cfRetried'] = true;
+      _attach(options);
+      final retry = await _dio.fetch<dynamic>(options);
+      handler.resolve(retry);
+    } on DioException catch (e) {
+      if (e.response != null) {
+        if (CloudflareProvider.isChallenge(e.response!)) {
+          e.response!.data = {'message': CloudflareProvider.failureMessage};
+        }
+        handler.resolve(e.response!);
+      } else {
+        handler.next(e);
+      }
+    } catch (_) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.resolve(response);
+    }
+  }
 }
