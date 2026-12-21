@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 import 'account/notifications/settings.dart';
 import 'profile.dart';
 import 'tag.dart';
@@ -18,11 +19,10 @@ class AppUserModel {
 
   factory AppUserModel.fromJson(Map<String, dynamic> json) {
     return AppUserModel(
-      user: UserModel.fromJson(json['user']),
-      tagBlacklist: List<TagModel>.from(
-          json['tagBlacklist'].map((x) => TagModel.fromJson(x))),
-      profile: ProfileModel.fromJson(json['profile']),
-      notifications: NotificationsSettings.fromJson(json['notifications']),
+      user: UserModel.fromJson(jMap(json['user'])),
+      tagBlacklist: jList(json['tagBlacklist']).map((x) => TagModel.fromJson(jMap(x))).toList(),
+      profile: ProfileModel.fromJson(jMap(json['profile'])),
+      notifications: NotificationsSettings.fromJson(jMap(json['notifications'])),
     );
   }
 

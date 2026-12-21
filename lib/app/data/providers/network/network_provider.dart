@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 import '../../../const/iwara.dart';
@@ -26,6 +28,7 @@ class NetworkProvider {
     _dio.options.sendTimeout = const Duration(seconds: 15);
     _dio.options.receiveTimeout = const Duration(seconds: 15);
     _dio.options.connectTimeout = const Duration(seconds: 15);
+    _dio.interceptors.add(NormalizeInterceptor());
     _dio.interceptors.add(RefreshTokenInterceptor(_dio));
     _dio.interceptors.add(LogInterceptor());
 
@@ -162,4 +165,42 @@ class NetworkProvider {
         headers: headers,
         data: data,
       );
+}
+
+/// The Iwara API may return JSON as a (possibly double-encoded) string
+/// instead of a decoded object. Decode string bodies here so every
+/// endpoint parser sees the same Map/List shapes as before; plain-text
+/// bodies (e.g. /rules, error messages) pass through unchanged.
+class NormalizeInterceptor extends Interceptor {
+  dynamic _normalize(dynamic data) {
+    dynamic current = data;
+    for (int i = 0; i < 3; i++) {
+      if (current is String) {
+        final text = current.trim();
+        if (text.isEmpty) break;
+        try {
+          current = jsonDecode(text);
+        } catch (_) {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    return current;
+  }
+
+  @override
+  void onResponse(Response response, ResponseInterceptorHandler handler) {
+    response.data = _normalize(response.data);
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    if (err.response != null) {
+      err.response!.data = _normalize(err.response!.data);
+    }
+    handler.next(err);
+  }
 }

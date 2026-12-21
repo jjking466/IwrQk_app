@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 import '../../const/iwara.dart';
 import 'image.dart';
 import 'user.dart';
@@ -37,13 +38,13 @@ class ProfileModel {
 
   factory ProfileModel.fromJson(Map<String, dynamic> json) {
     return ProfileModel(
-      body: json['body'] ?? "",
+      body: jStr(json['body']),
       header:
-          json['header'] != null ? ImageModel.fromJson(json['header']) : null,
-      user: json['user'] != null ? UserModel.fromJson(json['user']) : null,
-      seenAt: json['seenAt'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+          json['header'] != null ? ImageModel.fromJson(jMap(json['header'])) : null,
+      user: json['user'] != null ? UserModel.fromJson(jMap(json['user'])) : null,
+      seenAt: jStrOrNull(json['seenAt']),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
     );
   }
 

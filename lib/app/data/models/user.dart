@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 import '../../const/iwara.dart';
 import 'image.dart';
 
@@ -56,20 +57,20 @@ class UserModel {
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
-      id: json['id'],
-      name: json['name'],
-      username: json['username'],
-      status: json['status'],
-      role: json['role'],
-      followedBy: json['followedBy'],
-      following: json['following'],
-      friend: json['friend'],
-      premium: json['premium'],
-      seenAt: json['seenAt'],
+      id: jStr(json['id']),
+      name: jStr(json['name']),
+      username: jStr(json['username']),
+      status: jStr(json['status']),
+      role: jStr(json['role']),
+      followedBy: jBool(json['followedBy']),
+      following: jBool(json['following']),
+      friend: jBool(json['friend']),
+      premium: jBool(json['premium']),
+      seenAt: jStrOrNull(json['seenAt']),
       avatar:
-          json['avatar'] != null ? ImageModel.fromJson(json['avatar']) : null,
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+          json['avatar'] != null ? ImageModel.fromJson(jMap(json['avatar'])) : null,
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
     );
   }
 

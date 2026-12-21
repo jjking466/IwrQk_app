@@ -1,3 +1,4 @@
+import '../../json_compat.dart';
 import '../../user.dart';
 
 class MessageModel {
@@ -19,12 +20,12 @@ class MessageModel {
 
   factory MessageModel.fromJson(Map<String, dynamic> json) {
     return MessageModel(
-      id: json['id'],
-      body: json['body'],
-      user: UserModel.fromJson(json['user']),
-      conversation: json['conversation'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+      id: jStr(json['id']),
+      body: jStr(json['body']),
+      user: UserModel.fromJson(jMap(json['user'])),
+      conversation: jStr(json['conversation']),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
     );
   }
 

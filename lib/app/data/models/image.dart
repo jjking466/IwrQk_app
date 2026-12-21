@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 import '../../const/iwara.dart';
 import 'file.dart';
 
@@ -27,15 +28,15 @@ class ImageModel extends FileModel {
 
   factory ImageModel.fromJson(Map<String, dynamic> json) {
     return ImageModel(
-      id: json['id'],
-      animatedPreview: json['animatedPreview'],
-      mime: json['mime'],
-      path: json['path'],
-      name: json['name'],
-      duration: json['duration'],
-      numThumbnails: json['numThumbnails'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+      id: jStr(json['id']),
+      animatedPreview: jBoolOrNull(json['animatedPreview']),
+      mime: jStrOrNull(json['mime']),
+      path: jStrOrNull(json['path']),
+      name: jStrOrNull(json['name']),
+      duration: jIntOrNull(json['duration']),
+      numThumbnails: jIntOrNull(json['numThumbnails']),
+      createdAt: jStrOrNull(json['createdAt']),
+      updatedAt: jStrOrNull(json['updatedAt']),
     );
   }
 

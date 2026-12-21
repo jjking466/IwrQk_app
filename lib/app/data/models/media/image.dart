@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 import '../../../const/iwara.dart';
 import '../file.dart';
 import '../tag.dart';
@@ -41,29 +42,29 @@ class ImageModel extends MediaModel {
 
   factory ImageModel.fromJson(Map<String, dynamic> json) {
     return ImageModel(
-      id: json['id'],
-      slug: json['slug'],
-      title: json['title'],
-      body: json['body'],
-      status: json['status'],
-      rating: json['rating'],
-      unlisted: json['unlisted'],
-      liked: json['liked'],
-      numLikes: json['numLikes'],
-      numViews: json['numViews'],
-      numComments: json['numComments'],
+      id: jStr(json['id']),
+      slug: jStrOrNull(json['slug']),
+      title: jStr(json['title']),
+      body: jStrOrNull(json['body']),
+      status: jStrOrNull(json['status']),
+      rating: jStr(json['rating']),
+      unlisted: jBoolOrNull(json['unlisted']),
+      liked: jBool(json['liked']),
+      numLikes: jInt(json['numLikes']),
+      numViews: jInt(json['numViews']),
+      numComments: jInt(json['numComments']),
       customThumbnail: json['customThumbnail'] != null
-          ? FileModel.fromJson(json['customThumbnail'])
+          ? FileModel.fromJson(jMap(json['customThumbnail']))
           : null,
-      user: UserModel.fromJson(json['user']),
-      tags: List.from(json['tags'].map((tag) => TagModel.fromJson(tag))),
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+      user: UserModel.fromJson(jMap(json['user'])),
+      tags: jList(json['tags']).map((tag) => TagModel.fromJson(jMap(tag))).toList(),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
       thumbnail: json['thumbnail'] != null
-          ? FileModel.fromJson(json['thumbnail'])
+          ? FileModel.fromJson(jMap(json['thumbnail']))
           : null,
-      files: List.from(json['files'].map((file) => FileModel.fromJson(file))),
-      numImages: json['numImages'],
+      files: jList(json['files']).map((file) => FileModel.fromJson(jMap(file))).toList(),
+      numImages: jInt(json['numImages']),
     );
   }
 

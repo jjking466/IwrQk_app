@@ -1,3 +1,4 @@
+import '../../json_compat.dart';
 class NotificationsSettings {
   bool mention;
   bool reply;
@@ -11,9 +12,9 @@ class NotificationsSettings {
 
   factory NotificationsSettings.fromJson(Map<String, dynamic> json) =>
       NotificationsSettings(
-        mention: json["mention"],
-        reply: json["reply"],
-        comment: json["comment"],
+        mention: jBool(json["mention"]),
+        reply: jBool(json["reply"]),
+        comment: jBool(json["comment"]),
       );
 
   Map<String, dynamic> toJson() => {

@@ -20,11 +20,209 @@ import '../models/profile.dart';
 import '../models/resolution.dart';
 import '../models/rule.dart';
 import '../models/tag.dart';
+import '../models/json_compat.dart';
 import '../models/user.dart';
 import 'network/network_provider.dart';
 
 class ApiProvider {
   static NetworkProvider networkProvider = NetworkProvider();
+
+  // ---- Unified response-shape compatibility -------------------------------
+  // The Iwara API may return a Map, a List, a JSON string (possibly
+  // double-encoded) or a plain-text string for any endpoint. Every parser
+  // below goes through these helpers instead of indexing value.data
+  // directly, which crashed with
+  // "type 'String' is not a subtype of type 'int' of 'index'".
+
+  static Map<String, dynamic> _mapOf(dynamic data) {
+    final decoded = decodeJson(data);
+    if (decoded is Map) {
+      final map = jMap(decoded);
+      // Unwrap {data: {...}} / {result: {...}} envelopes when the payload
+      // itself is the object the caller wants.
+      for (final key in ['data', 'result']) {
+        final inner = decodeJson(map[key]);
+        if (inner is Map &&
+            !map.containsKey('results') &&
+            !map.containsKey('count') &&
+            (inner.containsKey('id') ||
+                inner.containsKey('user') ||
+                inner.containsKey('title'))) {
+          return jMap(inner);
+        }
+      }
+      return map;
+    }
+    return jMap(decoded);
+  }
+
+  static dynamic _field(dynamic data, String key) {
+    final decoded = decodeJson(data);
+    if (decoded is Map) {
+      if (decoded[key] != null) return decodeJson(decoded[key]);
+      for (final wrap in ['data', 'result']) {
+        final inner = decodeJson(decoded[wrap]);
+        if (inner is Map && inner[key] != null) {
+          return decodeJson(inner[key]);
+        }
+      }
+    }
+    if (decoded is List && decoded.isNotEmpty) {
+      return _field(decoded.first, key);
+    }
+    return null;
+  }
+
+  static String? _messageOf(dynamic data) {
+    final decoded = decodeJson(data);
+    if (decoded is String) {
+      final text = decoded.trim();
+      return text.isEmpty ? null : text;
+    }
+    if (decoded is List) {
+      for (final item in decoded) {
+        final message = _messageOf(item);
+        if (message != null) return message;
+      }
+      return null;
+    }
+    if (decoded is Map) {
+      // A payload that carries real data is a success even if it also
+      // carries a human-readable message.
+      final hasPayload = ['results', 'count', 'id', 'token', 'accessToken',
+              'user', 'thread', 'threads']
+          .any((key) => decoded[key] != null);
+      for (final key in ['message', 'error', 'detail']) {
+        final value = decoded[key];
+        if (value is String && value.trim().isNotEmpty) {
+          final lower = value.trim().toLowerCase();
+          if (['success', 'ok', 'successful'].contains(lower)) return null;
+          if (hasPayload && !lower.startsWith('errors.')) return null;
+          return value;
+        }
+        if (value is Map || value is List) {
+          final nested = _messageOf(value);
+          if (nested != null) return nested;
+        }
+      }
+      final errors = decoded['errors'];
+      if (errors is List && errors.isNotEmpty) {
+        final messages = <String>[];
+        for (final error in errors) {
+          final message = _messageOf(error);
+          if (message != null) messages.add(message);
+        }
+        if (messages.isNotEmpty) return messages.join('\n');
+      } else if (errors is Map || errors is String) {
+        final nested = _messageOf(errors);
+        if (nested != null) return nested;
+      }
+      for (final wrap in ['data', 'result']) {
+        final inner = decodeJson(decoded[wrap]);
+        if (inner is String || inner is Map) {
+          final nested = _messageOf(inner);
+          if (nested != null) return nested;
+        }
+      }
+    }
+    return null;
+  }
+
+  static List<dynamic> _resultsOf(dynamic data) {
+    final decoded = decodeJson(data);
+    if (decoded is List) return decoded;
+    if (decoded is Map) {
+      for (final key in ['results', 'threads', 'data', 'items', 'list']) {
+        final value = decodeJson(decoded[key]);
+        if (value is List) return value;
+        if (value is Map) {
+          final nested = _resultsOf(value);
+          if (nested.isNotEmpty) return nested;
+          return value.values.toList();
+        }
+      }
+      if (decoded.containsKey('id') || decoded.containsKey('title')) {
+        return [decoded];
+      }
+    }
+    return [];
+  }
+
+  static int _countOf(dynamic data) {
+    final decoded = decodeJson(data);
+    if (decoded is List) return decoded.length;
+    if (decoded is Map) {
+      for (final key in ['count', 'total', 'totalCount']) {
+        if (decoded[key] != null) return jInt(decoded[key]);
+      }
+      for (final wrap in ['data', 'result']) {
+        final inner = decodeJson(decoded[wrap]);
+        if (inner is Map) {
+          final nested = _countOf(inner);
+          if (nested != 0) return nested;
+        }
+      }
+      return _resultsOf(decoded).length;
+    }
+    return jInt(decoded);
+  }
+
+  static bool _looksLikeToken(String text) {
+    final parts = text.trim().split('.');
+    return parts.length == 3 &&
+        parts.every((part) =>
+            part.length >= 8 &&
+            RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part));
+  }
+
+  static String? _tokenOf(dynamic data, List<String> keys,
+      [dynamic headers]) {
+    final decoded = decodeJson(data);
+    if (decoded is String) {
+      final text = decoded.trim();
+      return _looksLikeToken(text) ? text : null;
+    }
+    if (decoded is List) {
+      for (final item in decoded) {
+        final token = _tokenOf(item, keys);
+        if (token != null) return token;
+      }
+      return null;
+    }
+    if (decoded is Map) {
+      for (final key in keys) {
+        final value = decoded[key];
+        if (value is String && value.trim().isNotEmpty) return value.trim();
+      }
+      for (final value in decoded.values) {
+        final nested = _tokenOf(value, keys);
+        if (nested != null) return nested;
+      }
+    }
+    if (headers != null) {
+      try {
+        final map = headers.map as Map;
+        for (final key in ['authorization', 'x-token', 'x-access-token']) {
+          final values = map[key];
+          if (values is List && values.isNotEmpty) {
+            var text = values.first.toString().trim();
+            if (text.toLowerCase().startsWith('bearer ')) {
+              text = text.substring(7).trim();
+            }
+            if (text.isNotEmpty) return text;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static String _shapeOf(dynamic data) {
+    final decoded = decodeJson(data);
+    if (decoded is Map) return 'Map keys=${decoded.keys.join(',')}';
+    if (decoded is List) return 'List length=${decoded.length}';
+    return '${decoded.runtimeType}';
+  }
 
   static Future<ApiResult<String>> login(String email, String password) async {
     String? message;
@@ -33,32 +231,41 @@ class ApiProvider {
       "email": email,
       "password": password,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
-      } else {
-        token = value.data["token"];
+      token = _tokenOf(value.data,
+          ["token", "accessToken", "access_token", "authToken", "jwt"],
+          value.headers);
+      if (token == null) {
+        message = _messageOf(value.data) ??
+            "Unexpected /user/login response (${_shapeOf(value.data)})";
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
-    return ApiResult(data: token, success: message == null, message: message);
+    return ApiResult(
+        data: token, success: token != null, message: message);
   }
 
   static Future<ApiResult<void>> register(
       String captchaId, String email, String attemptedValue) async {
-    late String message;
+    String? message;
     bool success = false;
     await networkProvider.post("/user/register",
         data: {"email": email},
         headers: {"x-captcha": "$captchaId:$attemptedValue"}).then((value) {
-      message = value.data["message"];
-      success = (value.data["errors"] as List).isEmpty;
-      if (!success) {
-        for (var error in value.data["errors"]) {
-          if (error["field"] == "captcha") {
-            message = error["message"];
-          }
+      final errors = _field(value.data, "errors");
+      final errorList = errors is List ? errors : const [];
+      // Prefer the captcha-specific error when present.
+      for (final error in errorList) {
+        if (error is Map && error["field"] == "captcha") {
+          message = _messageOf(error);
         }
+      }
+      message ??= errorList.isEmpty ? null : _messageOf(value.data);
+      success = errorList.isEmpty &&
+          (value.statusCode == null || value.statusCode! < 400);
+      if (!success) {
+        message ??= _messageOf(value.data) ??
+            "Unexpected /user/register response (${_shapeOf(value.data)})";
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -70,16 +277,18 @@ class ApiProvider {
     String? message;
     String? accessToken;
     await networkProvider.post("/user/token").then((value) {
-      if (value.data["message"] != null) {
-        throw value.data["message"];
-      } else {
-        accessToken = value.data["accessToken"];
+      accessToken = _tokenOf(value.data,
+          ["accessToken", "access_token", "token", "authToken", "jwt"],
+          value.headers);
+      if (accessToken == null) {
+        message = _messageOf(value.data) ??
+            "Unexpected /user/token response (${_shapeOf(value.data)})";
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
     return ApiResult(
-        data: accessToken, success: message == null, message: message);
+        data: accessToken, success: accessToken != null, message: message);
   }
 
   static Future<ApiResult<List<RuleModel>>> getRules() async {
@@ -165,10 +374,10 @@ class ApiProvider {
     String? message;
     AppUserModel? appUser;
     await networkProvider.get("/user").then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        appUser = AppUserModel.fromJson(value.data);
+        appUser = AppUserModel.fromJson(_mapOf(value.data));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -185,7 +394,7 @@ class ApiProvider {
     return networkProvider.put("/user/$userId", data: {
       if (tagBlacklist != null) "tagBlacklist": tagBlacklist,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     }).then(
@@ -202,10 +411,10 @@ class ApiProvider {
     String? message;
     NotificationsCountsModel? notificationsCounts;
     await networkProvider.get("/user/counts").then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        notificationsCounts = NotificationsCountsModel.fromJson(value.data);
+        notificationsCounts = NotificationsCountsModel.fromJson(_mapOf(value.data));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -223,12 +432,12 @@ class ApiProvider {
     await networkProvider.get("/user/$userId/conversations", queryParameters: {
       "page": pageNum,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
-        for (var conversation in value.data["results"]) {
-          conversations.add(ConversationModel.fromJson(conversation));
+        count = _countOf(value.data);
+        for (var conversation in _resultsOf(value.data)) {
+          conversations.add(ConversationModel.fromJson(jMap(conversation)));
         }
       }
     }).catchError((e, stackTrace) {
@@ -256,15 +465,15 @@ class ApiProvider {
         .get("/conversation/$conversationId/messages", queryParameters: {
       "before": before,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
-        for (var message in value.data["results"]) {
-          messages.add(MessageModel.fromJson(message));
+        count = _countOf(value.data);
+        for (var message in _resultsOf(value.data)) {
+          messages.add(MessageModel.fromJson(jMap(message)));
         }
-        first = value.data["first"];
-        last = value.data["last"];
+        first = jStr(_field(value.data, "first"));
+        last = jStr(_field(value.data, "last"));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -290,7 +499,7 @@ class ApiProvider {
 
     await networkProvider.post("/conversation/$conversationId/messages",
         data: {"body": content}).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -306,10 +515,10 @@ class ApiProvider {
     String? message;
     ProfileModel? profile;
     await networkProvider.get("/profile/$userName").then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        profile = ProfileModel.fromJson(value.data);
+        profile = ProfileModel.fromJson(_mapOf(value.data));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -323,10 +532,10 @@ class ApiProvider {
     await networkProvider.get(path, queryParameters: {
       "limit": 1,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -346,23 +555,23 @@ class ApiProvider {
 
     await networkProvider.get("/$type/$id/comments",
         queryParameters: {"page": pageNum}).then((value) async {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
-        for (var commentJson in value.data["results"]) {
-          CommentModel comment = CommentModel.fromJson(commentJson);
+        count = _countOf(value.data);
+        for (var commentJson in _resultsOf(value.data)) {
+          CommentModel comment = CommentModel.fromJson(jMap(commentJson));
 
           if (comment.numReplies > 0 && isPreview) {
             await networkProvider.get("/$type/$id/comments", queryParameters: {
               "parent": comment.id,
               "limit": 2
             }).then((value) {
-              if (value.data["message"] != null) {
-                throw value.data["message"];
+              if (_messageOf(value.data) != null) {
+                throw _messageOf(value.data) ?? "comments request failed";
               }
-              for (var child in value.data["results"]) {
-                comment.children.add(CommentModel.fromJson(child));
+              for (var child in _resultsOf(value.data)) {
+                comment.children.add(CommentModel.fromJson(jMap(child)));
               }
             });
           }
@@ -396,12 +605,12 @@ class ApiProvider {
 
     await networkProvider.get("/$sourceType/$sourceId/comments",
         queryParameters: {"parent": parentId, "page": pageNum}).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
-        comments = (value.data["results"] as List)
-            .map((e) => CommentModel.fromJson(e))
+        count = _countOf(value.data);
+        comments = _resultsOf(value.data)
+            .map((e) => CommentModel.fromJson(jMap(e)))
             .toList();
       }
     }).catchError((e, stackTrace) {
@@ -422,13 +631,13 @@ class ApiProvider {
     String? message;
     Object? data;
     await networkProvider.get("/video/$id").then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
-        if (value.data["data"] != null) {
-          data = UserModel.fromJson(value.data["data"]["user"]);
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
+        if (_field(value.data, "data") != null) {
+          data = UserModel.fromJson(jMap(_field(_field(value.data, "data"), "user")));
         }
       } else {
-        data = VideoModel.fromJson(value.data);
+        data = VideoModel.fromJson(_mapOf(value.data));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -440,10 +649,10 @@ class ApiProvider {
     String? message;
     ImageModel? image;
     await networkProvider.get("/image/$id").then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        image = ImageModel.fromJson(value.data);
+        image = ImageModel.fromJson(_mapOf(value.data));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -459,11 +668,12 @@ class ApiProvider {
     await networkProvider.getFullUrl(url, headers: {
       "x-version": xversion,
     }).then((value) {
-      if (value.data is List) {
+      final list = _resultsOf(value.data);
+      if (list.isNotEmpty) {
         resolutions =
-            List.from(value.data.map((e) => ResolutionModel.fromJson(e)));
+            List.from(list.map((e) => ResolutionModel.fromJson(jMap(e))));
       } else {
-        message = value.data["message"];
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -496,7 +706,7 @@ class ApiProvider {
     await networkProvider
         .get(path, queryParameters: queryParameters)
         .then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -505,14 +715,14 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         if (type == MediaType.video) {
-          media = (value.data["results"] as List)
-              .map((e) => VideoModel.fromJson(e))
+          media = _resultsOf(value.data)
+              .map((e) => VideoModel.fromJson(jMap(e)))
               .toList();
         } else {
-          media = (value.data["results"] as List)
-              .map((e) => ImageModel.fromJson(e))
+          media = _resultsOf(value.data)
+              .map((e) => ImageModel.fromJson(jMap(e)))
               .toList();
         }
       }
@@ -543,7 +753,7 @@ class ApiProvider {
 
     await networkProvider
         .get(path, queryParameters: {"page": currentPage}).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -552,14 +762,14 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         if (type == MediaType.video) {
-          media = (value.data["results"] as List)
-              .map((e) => VideoModel.fromJson(e["video"]))
+          media = _resultsOf(value.data)
+              .map((e) => VideoModel.fromJson(jMap(_field(e, "video"))))
               .toList();
         } else {
-          media = (value.data["results"] as List)
-              .map((e) => ImageModel.fromJson(e["image"]))
+          media = _resultsOf(value.data)
+              .map((e) => ImageModel.fromJson(jMap(_field(e, "image"))))
               .toList();
         }
       }
@@ -589,7 +799,7 @@ class ApiProvider {
     await networkProvider
         .get(path, queryParameters: queryParameters)
         .then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -598,18 +808,18 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         if (type == UsersSourceType.followers) {
-          for (var item in value.data["results"]) {
-            users.add(UserModel.fromJson(item["follower"]));
+          for (var item in _resultsOf(value.data)) {
+            users.add(UserModel.fromJson(jMap(_field(item, "follower"))));
           }
         } else if (type == UsersSourceType.following) {
-          for (var item in value.data["results"]) {
-            users.add(UserModel.fromJson(item["user"]));
+          for (var item in _resultsOf(value.data)) {
+            users.add(UserModel.fromJson(jMap(_field(item, "user"))));
           }
         } else if (type == UsersSourceType.search) {
-          for (var item in value.data["results"]) {
-            users.add(UserModel.fromJson(item));
+          for (var item in _resultsOf(value.data)) {
+            users.add(UserModel.fromJson(jMap(item)));
           }
         }
       }
@@ -632,10 +842,11 @@ class ApiProvider {
     List<ChannelModel> channels = [];
 
     await networkProvider.get("/forum").then((value) {
-      if (value.data is List) {
-        channels = List.from(value.data.map((e) => ChannelModel.fromJson(e)));
+      final list = _resultsOf(value.data);
+      if (list.isNotEmpty) {
+        channels = List.from(list.map((e) => ChannelModel.fromJson(jMap(e))));
       } else {
-        message = value.data["message"];
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -658,7 +869,7 @@ class ApiProvider {
 
     await networkProvider.get("/forum/$channelName",
         queryParameters: {"page": pageNum}).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -667,10 +878,10 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         threads = List.from(
-          value.data["threads"].map(
-            (e) => ThreadModel.fromJson(e),
+          _resultsOf(value.data).map(
+            (e) => ThreadModel.fromJson(jMap(e)),
           ),
         );
       }
@@ -700,14 +911,14 @@ class ApiProvider {
       "page": 0,
       "limit": 1,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
           message = null;
         }
       } else {
-        thread = ThreadModel.fromJson(value.data["thread"]);
+        thread = ThreadModel.fromJson(jMap(_field(value.data, "thread")));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -731,7 +942,7 @@ class ApiProvider {
 
     await networkProvider.get("/forum/$channelName/$threadId",
         queryParameters: {"page": pageNum}).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -740,10 +951,10 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         posts = List.from(
-          value.data["results"].map(
-            (e) => PostModel.fromJson(e),
+          _resultsOf(value.data).map(
+            (e) => PostModel.fromJson(jMap(e)),
           ),
         );
       }
@@ -773,8 +984,8 @@ class ApiProvider {
       "title": title,
       "body": content,
     }).then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -796,7 +1007,7 @@ class ApiProvider {
     await networkProvider.post("/forum/$threadId/reply", data: {
       "body": content,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -817,7 +1028,7 @@ class ApiProvider {
     await networkProvider.put("/forum/post/$id", data: {
       "body": content,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -835,7 +1046,7 @@ class ApiProvider {
     String? message;
 
     await networkProvider.delete("/forum/post/$id").then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -855,11 +1066,11 @@ class ApiProvider {
     return networkProvider.get("/autocomplete/tags", queryParameters: {
       "query": keyword,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        tags = (value.data["results"] as List)
-            .map((e) => TagModel.fromJson(e))
+        tags = _resultsOf(value.data)
+            .map((e) => TagModel.fromJson(jMap(e)))
             .toList();
       }
     }).catchError((e, stackTrace) {
@@ -881,11 +1092,11 @@ class ApiProvider {
     return networkProvider.get("/tags", queryParameters: {
       "query": keyword,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        tags = (value.data["results"] as List)
-            .map((e) => TagModel.fromJson(e))
+        tags = _resultsOf(value.data)
+            .map((e) => TagModel.fromJson(jMap(e)))
             .toList();
       }
     }).catchError((e, stackTrace) {
@@ -915,7 +1126,7 @@ class ApiProvider {
       "type": type.value,
       if (orderType != null) "sort": orderType.value,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message != null) {
         if (message == "errors.notFound") {
@@ -924,14 +1135,14 @@ class ApiProvider {
           count = 0;
         }
       } else {
-        count = value.data["count"];
+        count = _countOf(value.data);
         if (type == MediaType.video) {
-          media = (value.data["results"] as List)
-              .map((e) => VideoModel.fromJson(e))
+          media = _resultsOf(value.data)
+              .map((e) => VideoModel.fromJson(jMap(e)))
               .toList();
         } else {
-          media = (value.data["results"] as List)
-              .map((e) => ImageModel.fromJson(e))
+          media = _resultsOf(value.data)
+              .map((e) => ImageModel.fromJson(jMap(e)))
               .toList();
         }
       }
@@ -955,7 +1166,7 @@ class ApiProvider {
     String? message;
 
     await networkProvider.post("/user/$userId/followers").then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -973,8 +1184,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.delete("/user/$userId/followers").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -997,12 +1208,12 @@ class ApiProvider {
     await networkProvider.get("/user/$userId/friends", queryParameters: {
       "page": pageNum,
     }).then((value) {
-      if (value.data["message"] != null) {
-        message = value.data["message"];
+      if (_messageOf(value.data) != null) {
+        message = _messageOf(value.data);
       } else {
-        count = value.data["count"];
-        for (var friend in value.data["results"]) {
-          friends.add(UserModel.fromJson(friend));
+        count = _countOf(value.data);
+        for (var friend in _resultsOf(value.data)) {
+          friends.add(UserModel.fromJson(jMap(friend)));
         }
       }
     }).catchError((e, stackTrace) {
@@ -1022,8 +1233,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.post("/user/$userId/friends").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1042,8 +1253,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.post("/user/$userId/friends").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1067,8 +1278,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.delete("/user/$userId/friends").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1088,10 +1299,10 @@ class ApiProvider {
     FriendRelationType relationType = FriendRelationType.none;
 
     await networkProvider.get("/user/$userId/friends/status").then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        switch (value.data["status"]) {
+        switch (jStr(_field(value.data, "status"))) {
           case "none":
             relationType = FriendRelationType.none;
             break;
@@ -1126,12 +1337,12 @@ class ApiProvider {
         .get("/user/$userId/friends/requests", queryParameters: {
       "page": pageNum,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        count = value.data["count"];
-        requests = (value.data["results"] as List)
-            .map((e) => FriendRequestModel.fromJson(e))
+        count = _countOf(value.data);
+        requests = _resultsOf(value.data)
+            .map((e) => FriendRequestModel.fromJson(jMap(e)))
             .toList();
       }
     }).catchError((e, stackTrace) {
@@ -1154,7 +1365,7 @@ class ApiProvider {
     String? message;
 
     await networkProvider.post("/video/$id/like").then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -1172,8 +1383,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.delete("/video/$id/like").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1194,7 +1405,7 @@ class ApiProvider {
     await networkProvider.post("/playlists", data: {
       "title": title,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -1215,7 +1426,7 @@ class ApiProvider {
     await networkProvider.put("/playlist/$playlistId", data: {
       "title": title,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -1239,12 +1450,12 @@ class ApiProvider {
       "user": userId,
       "page": pageNum,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        count = value.data["count"];
-        playlists = (value.data["results"] as List)
-            .map((e) => PlaylistModel.fromJson(e))
+        count = _countOf(value.data);
+        playlists = _resultsOf(value.data)
+            .map((e) => PlaylistModel.fromJson(jMap(e)))
             .toList();
       }
     }).catchError((e, stackTrace) {
@@ -1268,10 +1479,10 @@ class ApiProvider {
     String? name;
 
     await networkProvider.get("/playlist/$playlistId").then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        name = value.data["playlist"]["title"];
+        name = jStr(_field(_field(value.data, "playlist"), "title"));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1293,12 +1504,12 @@ class ApiProvider {
     await networkProvider.get("/light/playlists", queryParameters: {
       "id": videoId,
     }).then((value) {
-      if (value.data is List) {
-        playlists = (value.data as List)
-            .map((e) => LightPlaylistModel.fromJson(e))
-            .toList();
+      final list = _resultsOf(value.data);
+      if (list.isNotEmpty) {
+        playlists =
+            list.map((e) => LightPlaylistModel.fromJson(jMap(e))).toList();
       } else {
-        message = value.data["message"];
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1318,8 +1529,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.post("/playlist/$playlistId/$videoId").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1341,8 +1552,8 @@ class ApiProvider {
     await networkProvider
         .delete("/playlist/$playlistId/$videoId")
         .then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1368,7 +1579,7 @@ class ApiProvider {
       "body": content,
       if (parentId != null) "parent": parentId,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -1389,7 +1600,7 @@ class ApiProvider {
     await networkProvider.put("/comment/$id", data: {
       "body": content,
     }).then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
     }).catchError((e, stackTrace) {
       message = e.toString();
     });
@@ -1407,8 +1618,8 @@ class ApiProvider {
     String? message;
 
     await networkProvider.delete("/comment/$id").then((value) {
-      if (value.data != null && value.data is Map) {
-        message = value.data["message"];
+      if (value.data != null) {
+        message = _messageOf(value.data);
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1430,10 +1641,10 @@ class ApiProvider {
     await networkProvider
         .get("/migration/lookup/user/$oldUserName")
         .then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        newUserName = value.data["url"].split("/").last;
+        newUserName = jStr(_field(value.data, "url")).split("/").last;
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
@@ -1455,10 +1666,10 @@ class ApiProvider {
     await networkProvider
         .get("/migration/lookup/forum/$oldThreadTitle")
         .then((value) {
-      message = value.data["message"];
+      message = _messageOf(value.data);
 
       if (message == null) {
-        newThreadUrl = value.data["url"];
+        newThreadUrl = jStr(_field(value.data, "url"));
       }
     }).catchError((e, stackTrace) {
       message = e.toString();

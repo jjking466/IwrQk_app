@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 class TagModel {
   String id;
   String type;
@@ -6,8 +7,8 @@ class TagModel {
 
   factory TagModel.fromJson(Map<String, dynamic> json) {
     return TagModel(
-      json['id'],
-      json['type'],
+      jStr(json['id']),
+      jStr(json['type']),
     );
   }
 

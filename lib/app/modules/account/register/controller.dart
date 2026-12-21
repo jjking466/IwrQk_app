@@ -7,6 +7,7 @@ import 'package:iwrqk/i18n/strings.g.dart';
 
 import '../../../components/dialogs/loading_dialog/widget.dart';
 import '../../../const/widget.dart';
+import '../../../data/models/json_compat.dart';
 import '../../../data/providers/api_provider.dart';
 import '../../../utils/display_util.dart';
 
@@ -34,8 +35,11 @@ class RegisterController extends GetxController with StateMixin {
     change(null, status: RxStatus.loading());
     try {
       await ApiProvider.networkProvider.get("/captcha").then((value) {
-        _imageData.value = base64Decode(value.data["data"].split(',').last);
-        _captchaId = value.data["id"];
+        final data = jMap(value.data);
+        final inner = jMap(data["data"]);
+        final image = jStr(data["data"] is String ? data["data"] : inner["data"]);
+        _imageData.value = base64Decode(image.split(',').last);
+        _captchaId = jStr(data["id"] ?? inner["id"]);
       });
       change(null, status: RxStatus.success());
     } catch (e) {

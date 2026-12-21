@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 class LightPlaylistModel {
   String id;
   String title;
@@ -13,10 +14,10 @@ class LightPlaylistModel {
 
   factory LightPlaylistModel.fromJson(Map<String, dynamic> json) {
     return LightPlaylistModel(
-      id: json['id'],
-      title: json['title'],
-      numVideos: json['numVideos'],
-      added: json['added'],
+      id: jStr(json['id']),
+      title: jStr(json['title']),
+      numVideos: jInt(json['numVideos']),
+      added: jBool(json['added']),
     );
   }
 

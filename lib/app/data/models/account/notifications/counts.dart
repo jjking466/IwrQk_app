@@ -1,3 +1,4 @@
+import '../../json_compat.dart';
 class NotificationsCountsModel {
   int messages;
   int notifications;
@@ -13,9 +14,9 @@ class NotificationsCountsModel {
 
   factory NotificationsCountsModel.fromJson(Map<String, dynamic> json) {
     return NotificationsCountsModel(
-      messages: json['messages'],
-      notifications: json['notifications'],
-      friendRequests: json['friendRequests'],
+      messages: jInt(json['messages']),
+      notifications: jInt(json['notifications']),
+      friendRequests: jInt(json['friendRequests']),
     );
   }
 

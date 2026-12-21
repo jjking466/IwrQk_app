@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 import '../../../const/iwara.dart';
 import '../../../utils/crypto_util.dart';
 import '../file.dart';
@@ -38,29 +39,29 @@ class VideoModel extends MediaModel {
 
   factory VideoModel.fromJson(Map<String, dynamic> json) {
     return VideoModel(
-      id: json['id'],
-      slug: json['slug'],
-      title: json['title'],
-      body: json['body'],
-      status: json['status'],
-      rating: json['rating'],
-      unlisted: json['unlisted'],
-      liked: json['liked'],
-      numLikes: json['numLikes'],
-      numViews: json['numViews'],
-      numComments: json['numComments'],
+      id: jStr(json['id']),
+      slug: jStrOrNull(json['slug']),
+      title: jStr(json['title']),
+      body: jStrOrNull(json['body']),
+      status: jStrOrNull(json['status']),
+      rating: jStr(json['rating']),
+      unlisted: jBoolOrNull(json['unlisted']),
+      liked: jBool(json['liked']),
+      numLikes: jInt(json['numLikes']),
+      numViews: jInt(json['numViews']),
+      numComments: jInt(json['numComments']),
       customThumbnail: json['customThumbnail'] != null
-          ? FileModel.fromJson(json['customThumbnail'])
+          ? FileModel.fromJson(jMap(json['customThumbnail']))
           : null,
-      user: UserModel.fromJson(json['user']),
-      tags: List.from(json['tags'].map((tag) => TagModel.fromJson(tag))),
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
-      thumbnail: json['thumbnail'],
-      private: json['private'],
-      embedUrl: json['embedUrl'],
-      file: json['file'] != null ? FileModel.fromJson(json['file']) : null,
-      fileUrl: json['fileUrl'],
+      user: UserModel.fromJson(jMap(json['user'])),
+      tags: jList(json['tags']).map((tag) => TagModel.fromJson(jMap(tag))).toList(),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
+      thumbnail: jInt(json['thumbnail']),
+      private: jBool(json['private']),
+      embedUrl: jStrOrNull(json['embedUrl']),
+      file: json['file'] != null ? FileModel.fromJson(jMap(json['file'])) : null,
+      fileUrl: jStrOrNull(json['fileUrl']),
     );
   }
 

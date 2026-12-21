@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 import 'thread.dart';
 
 class ChannelModel {
@@ -19,13 +20,13 @@ class ChannelModel {
 
   factory ChannelModel.fromJson(Map<String, dynamic> json) {
     return ChannelModel(
-      id: json['id'],
-      group: json['group'],
-      locked: json['locked'],
-      numPosts: json['numPosts'],
-      numThreads: json['numThreads'],
+      id: jStr(json['id']),
+      group: jStr(json['group']),
+      locked: jBool(json['locked']),
+      numPosts: jInt(json['numPosts']),
+      numThreads: jInt(json['numThreads']),
       lastThread: json['lastThread'] != null
-          ? ThreadModel.fromJson(json['lastThread'])
+          ? ThreadModel.fromJson(jMap(json['lastThread']))
           : null,
     );
   }

@@ -27,10 +27,20 @@ class AccountService extends GetxService {
   }
 
   bool _isExpired(String tokenStr) {
-    var payload = jsonDecode(
-        utf8.decode(base64.decode(base64.normalize(tokenStr.split('.')[1]))));
-    var exp = payload["exp"];
-    return exp < DateTime.now().millisecondsSinceEpoch / 1000;
+    // Opaque (non-JWT) tokens cannot be checked locally; treat them as
+    // valid and let the server's 401 drive the refresh flow instead of
+    // crashing on split('.')[1].
+    try {
+      final parts = tokenStr.split('.');
+      if (parts.length != 3) return false;
+      var payload = jsonDecode(utf8.decode(
+          base64Url.decode(base64Url.normalize(parts[1]))));
+      var exp = payload is Map ? payload["exp"] : null;
+      if (exp is! num) return false;
+      return exp < DateTime.now().millisecondsSinceEpoch / 1000;
+    } catch (_) {
+      return false;
+    }
   }
 
   bool isTokenExpired() {

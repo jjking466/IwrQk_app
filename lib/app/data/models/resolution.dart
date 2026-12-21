@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 class ResolutionSourceModel {
   final String view;
   final String download;
@@ -13,8 +14,8 @@ class ResolutionSourceModel {
 
   factory ResolutionSourceModel.fromJson(Map<String, dynamic> json) {
     return ResolutionSourceModel(
-      view: json['view'],
-      download: json['download'],
+      view: jStr(json['view']),
+      download: jStr(json['download']),
     );
   }
 
@@ -37,8 +38,8 @@ class ResolutionModel {
 
   factory ResolutionModel.fromJson(Map<String, dynamic> json) {
     return ResolutionModel(
-      name: json['name'],
-      src: ResolutionSourceModel.fromJson(json['src']),
+      name: jStr(json['name']),
+      src: ResolutionSourceModel.fromJson(jMap(json['src'])),
     );
   }
 

@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 import 'user.dart';
 
 class CommentModel {
@@ -22,12 +23,12 @@ class CommentModel {
 
   factory CommentModel.fromJson(Map<String, dynamic> json) {
     return CommentModel(
-      id: json['id'],
-      body: json['body'],
-      numReplies: json['numReplies'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
-      user: UserModel.fromJson(json['user']),
+      id: jStr(json['id']),
+      body: jStr(json['body']),
+      numReplies: jInt(json['numReplies']),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
+      user: UserModel.fromJson(jMap(json['user'])),
     );
   }
 

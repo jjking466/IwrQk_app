@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 import '../user.dart';
 import 'post.dart';
 
@@ -25,14 +26,14 @@ class ThreadModel {
 
   factory ThreadModel.fromJson(Map<String, dynamic> json) {
     return ThreadModel(
-      id: json['id'],
-      createdAt: json['createdAt'],
-      title: json['title'],
-      user: UserModel.fromJson(json['user']),
-      numPosts: json['numPosts'],
-      numViews: json['numViews'],
-      sticky: json['sticky'],
-      locked: json['locked'],
+      id: jStr(json['id']),
+      createdAt: jStr(json['createdAt']),
+      title: jStr(json['title']),
+      user: UserModel.fromJson(jMap(json['user'])),
+      numPosts: jInt(json['numPosts']),
+      numViews: jInt(json['numViews']),
+      sticky: jBool(json['sticky']),
+      locked: jBool(json['locked']),
     );
   }
 }

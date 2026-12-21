@@ -1,3 +1,4 @@
+import '../../json_compat.dart';
 import '../../user.dart';
 import 'message.dart';
 
@@ -24,16 +25,14 @@ class ConversationModel {
 
   factory ConversationModel.fromJson(Map<String, dynamic> json) {
     return ConversationModel(
-      id: json['id'],
-      title: json['title'],
-      participants: (json['participants'] as List)
-          .map((i) => UserModel.fromJson(i))
-          .toList(),
-      lastMessage: MessageModel.fromJson(json['lastMessage']),
-      numMessages: json['numMessages'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
-      unread: json['unread'],
+      id: jStr(json['id']),
+      title: jStr(json['title']),
+      participants: jList(json['participants']).map((i) => UserModel.fromJson(jMap(i))).toList(),
+      lastMessage: MessageModel.fromJson(jMap(json['lastMessage'])),
+      numMessages: jInt(json['numMessages']),
+      createdAt: jStr(json['createdAt']),
+      updatedAt: jStr(json['updatedAt']),
+      unread: jBool(json['unread']),
     );
   }
 

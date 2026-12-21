@@ -1,3 +1,4 @@
+import '../json_compat.dart';
 import '../user.dart';
 
 class FriendRequestModel {
@@ -15,10 +16,10 @@ class FriendRequestModel {
 
   factory FriendRequestModel.fromJson(Map<String, dynamic> json) =>
       FriendRequestModel(
-        id: json["id"],
-        user: UserModel.fromJson(json["user"]),
-        target: UserModel.fromJson(json["target"]),
-        createdAt: json["createdAt"],
+        id: jStr(json["id"]),
+        user: UserModel.fromJson(jMap(json["user"])),
+        target: UserModel.fromJson(jMap(json["target"])),
+        createdAt: jStr(json["createdAt"]),
       );
 
   Map<String, dynamic> toJson() => {

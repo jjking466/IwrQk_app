@@ -1,3 +1,4 @@
+import 'json_compat.dart';
 class FileModel {
   String id;
   String? path;
@@ -19,13 +20,13 @@ class FileModel {
 
   factory FileModel.fromJson(Map<String, dynamic> json) {
     return FileModel(
-      id: json['id'],
-      path: json['path'],
-      name: json['name'],
-      duration: json['duration'],
-      numThumbnails: json['numThumbnails'],
-      createdAt: json['createdAt'],
-      updatedAt: json['updatedAt'],
+      id: jStr(json['id']),
+      path: jStrOrNull(json['path']),
+      name: jStrOrNull(json['name']),
+      duration: jIntOrNull(json['duration']),
+      numThumbnails: jIntOrNull(json['numThumbnails']),
+      createdAt: jStrOrNull(json['createdAt']),
+      updatedAt: jStrOrNull(json['updatedAt']),
     );
   }
 
