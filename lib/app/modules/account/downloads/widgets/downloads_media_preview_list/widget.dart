@@ -166,8 +166,7 @@ class _DownloadsMediaPreviewListState extends State<DownloadsMediaPreviewList>
                             OpenFile.open(
                                 (await _controller.downloadService
                                     .getTaskFilePath(taskId))!,
-                                type: 'video/mp4',
-                                uti: 'public.mpeg-4');
+                                type: 'video/mp4');
                           },
                           onShare: (taskId) async {
                             Share.shareXFiles([
