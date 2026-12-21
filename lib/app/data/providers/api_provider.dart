@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../enums/result.dart';
 import '../enums/types.dart';
 import '../models/account/friend_request.dart';
@@ -85,27 +87,64 @@ class ApiProvider {
     List<RuleModel> rules = [];
 
     await networkProvider.get("/rules").then((value) {
-      final data = value.data;
-      List<dynamic>? list;
-      if (data is List) {
-        list = data;
-      } else if (data is Map) {
-        if (data["results"] is List) {
-          list = data["results"] as List;
-        } else if (data["data"] is List) {
-          list = data["data"] as List;
-        } else if (data["message"] != null) {
-          message = data["message"]?.toString();
-        }
+      dynamic data = value.data;
+      // /rules may return a JSON string (double-encoded) instead of an object.
+      if (data is String) {
+        try {
+          data = jsonDecode(data);
+        } catch (_) {}
       }
+      List<dynamic>? findList(dynamic node, int depth) {
+        if (depth > 4) return null;
+        if (node is List) return node;
+        if (node is Map) {
+          for (final key in ["results", "data", "rules", "items", "list"]) {
+            final v = node[key];
+            if (v is List) return v;
+            if (v is Map) {
+              // Map keyed by id/language whose values are the rules.
+              final vals = v.values.whereType<Map>().toList();
+              if (vals.isNotEmpty) return vals;
+              final nested = findList(v, depth + 1);
+              if (nested != null) return nested;
+            }
+          }
+          // Any other list-valued field, then any nested map.
+          for (final v in node.values) {
+            if (v is List && v.any((e) => e is Map)) return v;
+          }
+          for (final v in node.values) {
+            final nested = findList(v, depth + 1);
+            if (nested != null) return nested;
+          }
+          // A single rule object.
+          if (node.containsKey("title") || node.containsKey("body")) {
+            return [node];
+          }
+        }
+        return null;
+      }
+
+      final list = findList(data, 0);
       if (list != null) {
         for (var rule in list) {
           if (rule is Map) {
             rules.add(RuleModel.fromJson(Map<String, dynamic>.from(rule)));
+          } else if (rule is String) {
+            rules.add(RuleModel.fromJson({"title": rule, "body": rule}));
           }
         }
-      } else if (message == null) {
-        message = "Unexpected /rules response";
+      }
+      if (rules.isEmpty) {
+        if (data is Map && data["message"] != null) {
+          message = data["message"].toString();
+        } else {
+          // Diagnostic: type + keys only, so a screenshot pinpoints the shape.
+          final shape = data is Map
+              ? "Map keys=${data.keys.join(',')}"
+              : "${data.runtimeType}";
+          message = "Unexpected /rules response ($shape)";
+        }
       }
     }).catchError((e, stackTrace) {
       message = e.toString();
