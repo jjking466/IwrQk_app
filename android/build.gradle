@@ -32,10 +32,22 @@ tasks.register("clean", Delete) {
 
 // Force every plugin (incl. media_kit) to compileSdk 34: newer plugin AARs
 // defaulting to android-36 break AAPT2 7.4 on the cloud runner.
-subprojects {
-    afterEvaluate { project ->
-        if (project.hasProperty('android')) {
-            project.android.compileSdkVersion 34
+// NOTE: the subprojects { evaluationDependsOn(':app') } above already
+// evaluates :app before this block runs, so registering afterEvaluate on
+// :app here throws "Cannot run Project.afterEvaluate(Action) when the
+// project is already evaluated". Handle already-evaluated projects by
+// setting compileSdk directly, and use afterEvaluate for the rest
+// (plugins, whose own android { compileSdkVersion ... } runs later and
+// must be overridden after their evaluation).
+subprojects { subproject ->
+    def forceCompileSdk34 = {
+        if (subproject.hasProperty('android')) {
+            subproject.android.compileSdkVersion 34
         }
+    }
+    if (subproject.state.executed) {
+        forceCompileSdk34()
+    } else {
+        subproject.afterEvaluate { forceCompileSdk34() }
     }
 }
