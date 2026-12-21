@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../../const/iwara.dart';
+import 'cloudflare_provider.dart';
 import 'refresh_token_interceptor.dart';
 
 class NetworkProvider {
@@ -21,14 +22,17 @@ class NetworkProvider {
     _dio.options.headers = {
       "origin": IwaraConst.origin,
       "referer": IwaraConst.referer,
+      "accept": "application/json, text/plain, */*",
+      "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
       "accept-encoding": "gzip",
       "user-agent":
-          "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/113.0.5672.76 Mobile Safari/537.36"
+          "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
     };
     _dio.options.sendTimeout = const Duration(seconds: 15);
     _dio.options.receiveTimeout = const Duration(seconds: 15);
     _dio.options.connectTimeout = const Duration(seconds: 15);
     _dio.interceptors.add(NormalizeInterceptor());
+    _dio.interceptors.add(CloudflareInterceptor(_dio));
     _dio.interceptors.add(RefreshTokenInterceptor(_dio));
     _dio.interceptors.add(LogInterceptor());
 
@@ -202,5 +206,73 @@ class NormalizeInterceptor extends Interceptor {
       err.response!.data = _normalize(err.response!.data);
     }
     handler.next(err);
+  }
+}
+
+/// Attaches the stored cf_clearance cookie (with its bound
+/// User-Agent) to API requests, and when Cloudflare still answers
+/// with a managed-challenge HTML page, opens the WebView solver
+/// once and retries the original request. If verification fails,
+/// the HTML is replaced with a clear, user-readable message instead
+/// of leaking raw challenge markup into the UI.
+class CloudflareInterceptor extends Interceptor {
+  final Dio _dio;
+  CloudflareInterceptor(this._dio);
+
+  void _attach(RequestOptions options) {
+    final cookie = CloudflareProvider.cookie;
+    final ua = CloudflareProvider.userAgent;
+    if (cookie != null && cookie.isNotEmpty) {
+      options.headers['cookie'] = cookie;
+    }
+    if (ua != null && ua.isNotEmpty) {
+      options.headers['user-agent'] = ua;
+    }
+  }
+
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    _attach(options);
+    handler.next(options);
+  }
+
+  @override
+  Future<void> onResponse(
+      Response response, ResponseInterceptorHandler handler) async {
+    if (!CloudflareProvider.isChallenge(response)) {
+      handler.next(response);
+      return;
+    }
+    final options = response.requestOptions;
+    if (options.extra['cfRetried'] == true) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.next(response);
+      return;
+    }
+    CloudflareProvider.clear();
+    final solved = await CloudflareProvider.solve();
+    if (!solved) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.next(response);
+      return;
+    }
+    try {
+      options.extra['cfRetried'] = true;
+      _attach(options);
+      final retry = await _dio.fetch<dynamic>(options);
+      handler.next(retry);
+    } on DioException catch (e) {
+      if (e.response != null && CloudflareProvider.isChallenge(e.response!)) {
+        e.response!.data = {'message': CloudflareProvider.failureMessage};
+        handler.next(e.response!);
+      } else if (e.response != null) {
+        handler.next(e.response!);
+      } else {
+        handler.next(response);
+      }
+    } catch (_) {
+      response.data = {'message': CloudflareProvider.failureMessage};
+      handler.next(response);
+    }
   }
 }
